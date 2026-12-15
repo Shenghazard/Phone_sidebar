@@ -24,8 +24,8 @@ class RingsWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val rv = RemoteViews(ctx.packageName, R.layout.widget)
             rv.setImageViewBitmap(R.id.rings, render(ctx))
-            val open = Intent(ctx, CockpitService::class.java).setAction(CockpitService.ACTION_OPEN)
-            rv.setOnClickPendingIntent(R.id.root, PendingIntent.getForegroundService(ctx, 7, open, PendingIntent.FLAG_IMMUTABLE))
+            val open = Intent(ctx, PanelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            rv.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(ctx, 7, open, PendingIntent.FLAG_IMMUTABLE))
             mgr.updateAppWidget(ids, rv)
         }
 
@@ -40,10 +40,11 @@ class RingsWidget : AppWidgetProvider() {
             c.drawRoundRect(r, 20 * d, 20 * d, bg); c.drawRoundRect(r, 20 * d, 20 * d, st)
             val b = Stats.battery(ctx)
             val (sp, _) = Stats.storage()
+            val m = Stats.screenMinutes(ctx)
             val rings = listOf(
-                Triple(b.pct.toFloat(), Ui.CYAN, "${b.pct}%"),
-                Triple((b.tempC - 25f) / 23f * 100f, Ui.AMBER, "%.0f°".format(b.tempC)),
-                Triple(sp.toFloat(), Ui.ROSE, "$sp%"),
+                Triple(b.pct.toFloat(), Stats.heat(ctx, b.tempC).color, "${b.pct}%"),
+                Triple(sp.toFloat(), Ui.NEUTRAL, "$sp%"),
+                Triple((m ?: 0) / 360f * 100f, Ui.NEUTRAL, when { m == null -> "–"; m >= 60 -> "${m / 60}h"; else -> "${m}m" }),
             )
             val size = 52 * d; val gap = 10 * d
             var x = 14 * d

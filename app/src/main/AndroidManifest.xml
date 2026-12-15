@@ -23,6 +23,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.CREATE_SHORTCUT" />
+        </intent>
         <package android:name="com.anthropic.claude" />
     </queries>
 
@@ -62,14 +65,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Tiny focused window used to read the clipboard (Android only allows it for the focused app) -->
+        <!-- The panel: a small floating window so it gets real background blur and clipboard access -->
         <activity
-            android:name=".ClipGrabActivity"
+            android:name=".PanelActivity"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@style/Cockpit.Invisible" />
+            android:taskAffinity="app.cockpit.phone.panel"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:theme="@style/Cockpit.Panel" />
 
         <service
             android:name=".CockpitService"

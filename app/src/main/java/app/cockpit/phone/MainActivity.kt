@@ -77,6 +77,7 @@ class MainActivity : Activity() {
         })
         list.addView(switchRow("Tab on the left edge", prefs.tabLeft) { prefs.tabLeft = it; relayout() })
         list.addView(switchRow("Docked bar when unfolded", prefs.dockWhenUnfolded) { prefs.dockWhenUnfolded = it; relayout() })
+        list.addView(switchRow("Gentle glow at 80% while charging", prefs.nudge80) { prefs.nudge80 = it })
         list.addView(switchRow("Hide tab in landscape (videos, games)", prefs.hideInLandscape) { prefs.hideInLandscape = it; relayout() })
         list.addView(button("Hide the tab for 1 hour") {
             prefs.snoozeUntil = System.currentTimeMillis() + 3_600_000; relayout(); Actions.toast(this, "Back in an hour")

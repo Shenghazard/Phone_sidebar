@@ -19,8 +19,8 @@ class DockUi(
     val root: LinearLayout = Ui.col(ctx, 8).apply { gravity = Gravity.CENTER_HORIZONTAL }
     private val size = ctx.dp(42)
     private val battery = RingView(ctx, 42, Ui.CYAN)
-    private val temp = RingView(ctx, 42, Ui.AMBER)
-    private val storage = RingView(ctx, 42, Ui.ROSE)
+    private val storage = RingView(ctx, 42, Ui.NEUTRAL)
+    private val screen = RingView(ctx, 42, Ui.NEUTRAL)
 
     init { build() }
 
@@ -32,7 +32,7 @@ class DockUi(
 
     private fun build() {
         root.removeAllViews()
-        listOf(battery, temp, storage).forEach { r -> root.addView(lens(r) { onOpenPanel() }, LinearLayout.LayoutParams(size, size)) }
+        listOf(battery, storage, screen).forEach { r -> root.addView(lens(r) { onOpenPanel() }, LinearLayout.LayoutParams(size, size)) }
         root.addView(lens(Ui.text(ctx, "✳", 17f, Color.parseColor("#05060A")), Ui.TEXT) { Actions.askClaude(ctx) }, LinearLayout.LayoutParams(size, size))
         prefs.pins.take(4).forEach { pkg ->
             root.addView(lens(ImageView(ctx).apply {
@@ -45,9 +45,12 @@ class DockUi(
 
     fun refresh() {
         val b = Stats.battery(ctx)
+        battery.color = Stats.heat(ctx, b.tempC).color
         battery.percent = b.pct.toFloat(); battery.label = "${b.pct}"
-        temp.percent = (b.tempC - 25f) / 23f * 100f; temp.label = "%.0f°".format(b.tempC)
         val (sp, _) = Stats.storage()
         storage.percent = sp.toFloat(); storage.label = "$sp"
+        val m = Stats.screenMinutes(ctx)
+        screen.percent = (m ?: 0) / 360f * 100f
+        screen.label = when { m == null -> "–"; m >= 60 -> "${m / 60}h"; else -> "${m}m" }
     }
 }

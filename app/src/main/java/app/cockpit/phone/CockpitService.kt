@@ -1,14 +1,15 @@
 package app.cockpit.phone
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -20,10 +21,10 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -32,14 +33,15 @@ import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import app.cockpit.phone.Ui.dp
+import java.util.Calendar
 import kotlin.math.abs
 
 /**
  * Owns the overlay windows:
  *  - folded (cover screen): a thin glowing edge tab; swipe or tap it to open the panel
  *  - unfolded (inner screen): a slim docked column of lenses, like the laptop bar
- *  - a short-lived live pill at the top when the song changes or charging starts
- * It refreshes nothing while the screen is off or nothing is visible.
+ *  - the tab grows into a short pill for ~4 s on real events (charger in, earbuds, heat, alarm eve, 80%/20%)
+ * Everything is event-driven; nothing polls while the screen is off.
  */
 class CockpitService : Service() {
 
@@ -47,14 +49,18 @@ class CockpitService : Service() {
     private lateinit var prefs: Prefs
     private val main = Handler(Looper.getMainLooper())
 
-    private var tab: View? = null
+    private var tab: FrameLayout? = null
+    private var tabLp: WindowManager.LayoutParams? = null
     private var dock: View? = null
-    private var panel: View? = null
     private var pill: View? = null
-    private var panelUi: PanelUi? = null
     private var dockUi: DockUi? = null
     private var wasCharging: Boolean? = null
+    private var lastPct = -1
     private var screenOn = true
+    private var heat = Heat.COOL
+    private var pulse: ValueAnimator? = null
+    private var nudgeColor = 0
+    private var nudgeUntil = 0L
 
     private val unfolded get() = resources.configuration.smallestScreenWidthDp >= 600
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -62,19 +68,23 @@ class CockpitService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; closePanel() }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; refreshVisible() }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; PanelActivity.close(); stopPulse() }
+                Intent.ACTION_SCREEN_ON -> { screenOn = true; tint(); dockUi?.refresh(); alarmEve() }
+                Intent.ACTION_USER_PRESENT -> { prefs.unlocks = prefs.unlocks + 1; alarmEve() }
                 Intent.ACTION_BATTERY_CHANGED -> onBattery()
+                Intent.ACTION_POWER_CONNECTED -> main.postDelayed({ chargerPill() }, 2_500)
+                Intent.ACTION_POWER_DISCONNECTED -> onUnplug()
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    @Suppress("DEPRECATION")
+                    val d: BluetoothDevice? = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    val audio = runCatching { d?.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO }.getOrDefault(false)
+                    if (audio) main.postDelayed({ earbudsPill() }, 3_000)
+                }
             }
         }
     }
 
-    private val ticker = object : Runnable {
-        override fun run() {
-            refreshVisible()
-            main.postDelayed(this, if (panel != null) 5_000 else 30_000)
-        }
-    }
+    private val thermal = PowerManager.OnThermalStatusChangedListener { onHeat() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,16 +94,21 @@ class CockpitService : Service() {
         prefs = Prefs(this)
         startForegroundNotice()
         registerReceiver(receiver, IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_BATTERY_CHANGED); addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
         })
+        getSystemService(PowerManager::class.java).addThermalStatusListener(mainExecutor, thermal)
+        heat = Stats.heat(this)
+        val b = Stats.battery(this)
+        if (prefs.unplugAt == 0L && !b.charging) { prefs.unplugAt = System.currentTimeMillis(); prefs.unplugPct = b.pct }
         layoutForScreen()
-        main.postDelayed(ticker, 30_000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_OPEN -> openPanel()
-            ACTION_RELAYOUT -> { closePanel(); layoutForScreen() }
+            ACTION_RELAYOUT -> layoutForScreen()
             ACTION_STOP -> { prefs.enabled = false; stopSelf() }
         }
         return START_STICKY
@@ -101,15 +116,16 @@ class CockpitService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        stopPulse()
         runCatching { unregisterReceiver(receiver) }
-        listOf(tab, dock, panel, pill).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
+        runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermal) }
+        listOf(tab, dock, pill).forEach { remove(it) }
         super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Fold/unfold and rotation both land here.
-        closePanel()
+        PanelActivity.close() // fold/unfold and rotation
         layoutForScreen()
     }
 
@@ -137,13 +153,13 @@ class CockpitService : Service() {
 
     // ------------------------------------------------------------------ layout
 
-    private fun overlayParams(w: Int, h: Int, focusable: Boolean = false) = WindowManager.LayoutParams(
+    private fun overlayParams(w: Int, h: Int, touchable: Boolean = true) = WindowManager.LayoutParams(
         w, h,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT,
     ).apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
 
@@ -151,8 +167,9 @@ class CockpitService : Service() {
 
     private fun layoutForScreen() {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return }
-        remove(tab); tab = null
+        remove(tab); tab = null; tabLp = null
         remove(dock); dock = null; dockUi = null
+        remove(pill); pill = null
         if (System.currentTimeMillis() < prefs.snoozeUntil) {
             main.postDelayed({ layoutForScreen() }, prefs.snoozeUntil - System.currentTimeMillis() + 500)
             return
@@ -161,23 +178,20 @@ class CockpitService : Service() {
         else if (!(landscape && prefs.hideInLandscape)) showTab()
     }
 
+    private fun openPanel() = PanelActivity.toggle(this, if (dock != null) 64 else 12)
+
     // ------------------------------------------------------------------ edge tab
 
     @SuppressLint("ClickableViewAccessibility")
     private fun showTab() {
         val left = prefs.tabLeft
-        val touchW = dp(22); val h = dp(72)
         val frame = FrameLayout(this)
-        val bar = View(this).apply {
-            background = Ui.lens(this@CockpitService, 3, Ui.CYAN, Color.TRANSPARENT)
-            elevation = dp(6).toFloat()
-            outlineAmbientShadowColor = Ui.CYAN; outlineSpotShadowColor = Ui.CYAN
-        }
+        val bar = View(this).apply { elevation = dp(6).toFloat() }
         frame.addView(bar, FrameLayout.LayoutParams(dp(5), dp(64), (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL).apply {
             marginStart = dp(3); marginEnd = dp(3)
         })
         frame.contentDescription = "Open Cockpit"
-        val lp = overlayParams(touchW, h).apply {
+        val lp = overlayParams(dp(22), dp(72)).apply {
             gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
             y = (resources.displayMetrics.heightPixels * prefs.tabY).toInt()
         }
@@ -201,7 +215,7 @@ class CockpitService : Service() {
                     } else if (abs(dx) > slop || abs(dy) > slop) {
                         main.removeCallbacks(longPress); moved = true
                         val inward = if (left) dx > dp(24) else dx < -dp(24)
-                        if (inward && abs(dx) > abs(dy)) { openPanel(); moved = true; downX = Float.MAX_VALUE / 2 }
+                        if (inward && abs(dx) > abs(dy)) { openPanel(); downX = Float.MAX_VALUE / 2 }
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -214,23 +228,42 @@ class CockpitService : Service() {
             true
         }
         runCatching { wm.addView(frame, lp) }
-        tab = frame
+        tab = frame; tabLp = lp
         tint()
     }
 
-    /** Tab colour reflects what's going on: cyan normally, amber when hot, rose when low. */
+    /**
+     * Heat shows as colour: the tab is cyan when cool, amber when the phone may slow down,
+     * rose with a gentle pulse when it's throttling. Short-lived nudges (80% green, 20% amber)
+     * and the alarm-eve violet only show when the phone is cool.
+     */
     private fun tint() {
-        val b = Stats.battery(this)
+        val now = System.currentTimeMillis()
         val c = when {
-            b.pct <= 15 && !b.charging -> Ui.ROSE
-            b.tempC >= 42f -> Ui.AMBER
+            heat == Heat.HOT -> Ui.ROSE
+            heat == Heat.WARM -> Ui.AMBER
+            now < nudgeUntil -> nudgeColor
+            isAlarmEve() -> Ui.VIOLET
             else -> Ui.CYAN
         }
-        ((tab as? FrameLayout)?.getChildAt(0))?.let { v ->
+        (tab?.getChildAt(0))?.let { v ->
             v.background = Ui.lens(this, 3, c, Color.TRANSPARENT)
             v.outlineAmbientShadowColor = c; v.outlineSpotShadowColor = c
+            if (heat == Heat.HOT && screenOn) startPulse(v) else stopPulse()
+        }
+        if (now < nudgeUntil) main.postDelayed({ tint() }, nudgeUntil - now + 100)
+    }
+
+    private fun startPulse(v: View) {
+        if (pulse != null) return
+        pulse = ValueAnimator.ofFloat(1f, 0.45f).apply {
+            duration = 1_400; repeatMode = ValueAnimator.REVERSE; repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { v.alpha = it.animatedValue as Float }
+            start()
         }
     }
+
+    private fun stopPulse() { pulse?.cancel(); pulse = null; tab?.getChildAt(0)?.alpha = 1f }
 
     // ------------------------------------------------------------------ docked column (unfolded)
 
@@ -251,97 +284,107 @@ class CockpitService : Service() {
         ui.refresh()
     }
 
-    // ------------------------------------------------------------------ panel
+    // ------------------------------------------------------------------ the tab grows into a pill
 
-    @SuppressLint("ClickableViewAccessibility")
-    fun openPanel() {
-        if (panel != null) { closePanel(); return }
-        tryGrabClipboard()
-        val ui = PanelUi(this, prefs, unfolded, onClose = { closePanel() }, onDragStart = { panel?.alpha = 0.35f })
-        val root = object : FrameLayout(this) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) { closePanel(); return true }
-                return super.dispatchKeyEvent(event)
-            }
-        }
-        root.addView(ui.root, FrameLayout.LayoutParams(dp(if (unfolded) 300 else 292), FrameLayout.LayoutParams.WRAP_CONTENT))
-        root.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) closePanel(); false }
-        val left = prefs.tabLeft
-        val lp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, focusable = true).apply {
-            gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
-            x = if (unfolded && dock != null) dp(64) else dp(10)
-            dimAmount = 0f
-            if (wm.isCrossWindowBlurEnabled) {
-                flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                blurBehindRadius = dp(18)
-            }
-        }
-        runCatching { wm.addView(root, lp) }
-        panel = root; panelUi = ui
-        ui.refresh()
-        // Spring in from the edge, like the laptop panel.
-        ui.root.translationX = (if (left) -1 else 1) * dp(40).toFloat()
-        ui.root.alpha = 0f
-        ui.root.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.1f)).start()
-        main.removeCallbacks(ticker); main.postDelayed(ticker, 5_000)
-    }
-
-    fun closePanel() {
-        val p = panel ?: return
-        panel = null; panelUi = null
-        remove(p)
-    }
-
-    /** Android only lets the focused app read the clipboard; the panel window is focused right now, so try. */
-    private fun tryGrabClipboard() {
-        main.postDelayed({
-            runCatching {
-                val cm = getSystemService(ClipboardManager::class.java)
-                val clip: ClipData = cm.primaryClip ?: return@runCatching
-                val t = clip.getItemAt(0)?.coerceToText(this)?.toString()
-                if (!t.isNullOrBlank() && t.length < 5_000) { prefs.addClip(t.trim(), null); panelUi?.refreshShelf() }
-            }
-        }, 150)
-    }
-
-    // ------------------------------------------------------------------ live pill
-
-    private fun showPill(text: String, sub: String, color: Int) {
-        if (!screenOn) return
+    private fun showPill(icon: String, text: String, sub: String, color: Int) {
+        if (!screenOn || (tab == null && dock == null) || PanelActivity.isOpen) return
         remove(pill)
+        val left = prefs.tabLeft
         val ui = Ui.row(this, 8).apply {
-            background = Ui.lens(this@CockpitService, 14, Color.BLACK, (color and 0x00FFFFFF) or 0x80000000.toInt())
-            setPadding(dp(10), dp(6), dp(12), dp(6))
-            addView(View(context).apply { background = Ui.circle(context, color, Color.TRANSPARENT) }, LinearLayout.LayoutParams(dp(7), dp(7)))
-            addView(Ui.text(context, text, 12f).apply { maxLines = 1; maxWidth = dp(190); ellipsize = android.text.TextUtils.TruncateAt.END })
+            background = Ui.lens(this@CockpitService, 16, Color.parseColor("#EB05060A"), Ui.alpha(color, 0x8C))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            elevation = dp(8).toFloat()
+            outlineSpotShadowColor = color
+            if (icon.isNotEmpty()) addView(Ui.text(context, icon, 13f, color))
+            addView(Ui.text(context, text, 12.5f).apply { maxLines = 1; maxWidth = dp(220); ellipsize = android.text.TextUtils.TruncateAt.END })
             if (sub.isNotEmpty()) addView(Ui.cap(context, sub, color))
             setOnClickListener { remove(pill); pill = null; openPanel() }
         }
         val lp = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(40)
+            if (tab != null) {
+                gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
+                x = dp(16)
+                y = (tabLp?.y ?: 0) + dp(36) - dp(17)
+            } else {
+                gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
+                x = dp(60); y = dp(90)
+            }
         }
         runCatching { wm.addView(ui, lp) }
         pill = ui
-        ui.scaleX = 0.6f; ui.alpha = 0f
-        ui.animate().scaleX(1f).alpha(1f).setDuration(240).setInterpolator(OvershootInterpolator()).start()
+        // Grow out of the tab: scale from the edge it's attached to.
+        ui.post {
+            ui.pivotX = if (left) 0f else ui.width.toFloat()
+            ui.scaleX = 0.08f; ui.alpha = 0f
+            ui.animate().scaleX(1f).alpha(1f).setDuration(320).setInterpolator(OvershootInterpolator(1.4f)).start()
+        }
         main.postDelayed({
-            ui.animate().alpha(0f).scaleX(0.7f).setDuration(200).withEndAction { if (pill === ui) { remove(ui); pill = null } }.start()
+            ui.animate().scaleX(0.08f).alpha(0f).setDuration(220).withEndAction { if (pill === ui) { remove(ui); pill = null } }.start()
         }, 4_000)
     }
 
-    private fun onBattery() {
+    private fun chargerPill() {
         val b = Stats.battery(this)
-        if (wasCharging == false && b.charging && !landscape) showPill("Charging ${b.pct}%", if (b.watts > 0) "${b.watts} W" else "", Ui.CYAN)
-        wasCharging = b.charging
-        tint()
-        RingsWidget.updateAll(this)
-        if (screenOn) { panelUi?.refreshStats(); dockUi?.refresh() }
+        if (!b.charging) return
+        val main = (if (b.watts > 0) "${b.watts} W · " else "") + "${b.pct}%"
+        val sub = if (b.fullInMs > 0) "FULL " + Stats.clock(System.currentTimeMillis() + b.fullInMs) else ""
+        showPill("⚡", main, sub, Ui.CYAN)
     }
 
-    private fun refreshVisible() {
-        if (!screenOn) return
-        panelUi?.refreshStats(); dockUi?.refresh()
+    private fun earbudsPill() {
+        val (name, lvl) = Stats.earbudsInfo(this) ?: return
+        showPill("🎧", name, lvl?.let { "$it%" } ?: "CONNECTED", Ui.CYAN)
+    }
+
+    private fun onHeat() {
+        val h = Stats.heat(this)
+        if (h == heat) return
+        val rising = h.ordinal > heat.ordinal
+        heat = h
+        tint(); dockUi?.refresh()
+        if (rising && h != Heat.COOL) showPill("●", h.label, h.note.uppercase(), h.color)
+    }
+
+    private fun isAlarmEve(): Boolean {
+        val at = Stats.nextAlarmAt(this) ?: return false
+        val inMs = at - System.currentTimeMillis()
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return inMs in 0..12 * 3_600_000L && (hour >= 19 || hour < 4)
+    }
+
+    /** The night before an alarm: once per alarm, the tab shows the wake time and how long until it. */
+    private fun alarmEve() {
+        if (!isAlarmEve()) return
+        val at = Stats.nextAlarmAt(this) ?: return
+        tint()
+        if (!prefs.once("eve", at.toString())) return
+        val left = at - System.currentTimeMillis()
+        showPill("☾", Stats.clock(at), "IN ${left / 3_600_000}H ${(left / 60_000) % 60}M", Ui.VIOLET)
+    }
+
+    private fun onUnplug() {
+        val b = Stats.battery(this)
+        prefs.unplugAt = System.currentTimeMillis(); prefs.unplugPct = b.pct; prefs.unlocks = 0
+    }
+
+    private fun nudge(color: Int) { nudgeColor = color; nudgeUntil = System.currentTimeMillis() + 90_000; tint() }
+
+    private fun onBattery() {
+        val b = Stats.battery(this)
+        if (b.pct != lastPct) prefs.addSample(b.pct)
+        if (wasCharging == true && !b.charging) onUnplug()
+        // Gentle 80% nudge, once per charge: soft green glow and a short pill, no notification.
+        if (b.charging && prefs.nudge80 && b.pct >= 80 && lastPct in 0..79 && prefs.once("n80", prefs.unplugAt.toString())) {
+            nudge(Ui.GREEN); showPill("●", "80%", "UNPLUG TO PROTECT BATTERY", Ui.GREEN)
+        }
+        if (!b.charging && b.pct <= 20 && lastPct > 20 && prefs.once("n20", prefs.unplugAt.toString())) {
+            nudge(Ui.AMBER); showPill("●", "${b.pct}%", "PLUG IN SOON", Ui.AMBER)
+        }
+        wasCharging = b.charging; lastPct = b.pct
+        val h = Stats.heat(this, b.tempC)
+        if (h != heat) onHeat()
+        RingsWidget.updateAll(this)
+        if (screenOn) dockUi?.refresh()
     }
 
     companion object {

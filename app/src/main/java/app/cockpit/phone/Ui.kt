@@ -24,6 +24,24 @@ object Ui {
     val LENS = Color.parseColor("#0DFFFFFF")
     val STROKE = Color.parseColor("#24FFFFFF")
     val TRACK = Color.parseColor("#21FFFFFF")
+    val NEUTRAL = Color.parseColor("#C9D3DE")
+    val GREEN = Color.parseColor("#5CF2A0")
+    val VIOLET = Color.parseColor("#A78BFA")
+
+    fun alpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a shl 24)
+
+    /** Glass plate with a 1 px rim light along the top edge. */
+    fun rimGlass(ctx: Context, fill: Int, radiusDp: Int = 26): android.graphics.drawable.Drawable {
+        val r = ctx.dp(radiusDp).toFloat()
+        val base = GradientDrawable().apply { cornerRadius = r; setColor(fill); setStroke(ctx.dp(1), Color.parseColor("#26FFFFFF")) }
+        val rim = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#59FFFFFF"), Color.TRANSPARENT)).apply {
+            cornerRadius = r
+        }
+        val ld = android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
+        // The rim layer is a thin band at the very top (2 dp tall, fades out).
+        ld.setLayerHeight(1, ctx.dp(2)); ld.setLayerInset(1, ctx.dp(18), 0, ctx.dp(18), 0)
+        return ld
+    }
 
     fun Context.dp(v: Float): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
@@ -82,7 +100,9 @@ object Ui {
 }
 
 /** The glowing status ring used everywhere (same look as the laptop bar). */
-class RingView(ctx: Context, private val sizeDp: Int, private val color: Int) : View(ctx) {
+class RingView(ctx: Context, private val sizeDp: Int, initialColor: Int) : View(ctx) {
+    var color = initialColor
+        set(v) { field = v; invalidate() }
     var percent = 0f
         set(v) { field = v.coerceIn(0f, 100f); invalidate() }
     var label = ""
@@ -122,5 +142,26 @@ class RingView(ctx: Context, private val sizeDp: Int, private val color: Int) : 
         val cy = s / 2 + big.textSize * 0.35f - if (sub.isEmpty()) 0f else small.textSize * 0.6f
         c.drawText(label, s / 2, cy, big)
         if (sub.isNotEmpty()) c.drawText(sub.uppercase(), s / 2, cy + small.textSize * 1.6f, small)
+    }
+}
+
+/** Tiny battery-today line chart for the since-last-charge card. */
+class ChartView(ctx: Context) : View(ctx) {
+    var points: List<kotlin.Pair<Long, Int>> = emptyList()
+        set(v) { field = v; invalidate() }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Ui.CYAN; strokeWidth = 2.2f * ctx.resources.displayMetrics.density; strokeJoin = Paint.Join.ROUND }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#1A5EF2FF") }
+
+    override fun onDraw(c: Canvas) {
+        if (points.size < 2) return
+        val w = width.toFloat(); val h = height.toFloat()
+        val t0 = points.first().first; val t1 = points.last().first.coerceAtLeast(t0 + 1)
+        fun x(t: Long) = (t - t0).toFloat() / (t1 - t0) * w
+        fun y(p: Int) = h - p / 100f * h
+        val path = android.graphics.Path()
+        points.forEachIndexed { i, (t, p) -> if (i == 0) path.moveTo(x(t), y(p)) else path.lineTo(x(t), y(p)) }
+        val area = android.graphics.Path(path).apply { lineTo(w, h); lineTo(0f, h); close() }
+        c.drawPath(area, fill)
+        c.drawPath(path, line)
     }
 }
