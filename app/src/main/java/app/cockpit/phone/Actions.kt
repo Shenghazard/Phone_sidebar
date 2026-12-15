@@ -6,8 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 
@@ -30,11 +28,8 @@ object Actions {
         return runCatching { ctx.startActivity(i); true }.getOrDefault(false)
     }
 
-    /** Open two apps side by side. Android 12L+ puts the second one in the other half of the screen. */
-    fun openPair(ctx: Context, a: String, b: String) {
-        if (!launch(ctx, a)) { toast(ctx, "${label(ctx, a)} is not installed"); return }
-        Handler(Looper.getMainLooper()).postDelayed({ launch(ctx, b, adjacent = true) }, 450)
-    }
+    /** Open two apps side by side (see PairActivity for how). */
+    fun openPair(ctx: Context, a: String, b: String) = PairActivity.open(ctx, a, b)
 
     fun askClaude(ctx: Context, text: String? = null) {
         val pm = ctx.packageManager

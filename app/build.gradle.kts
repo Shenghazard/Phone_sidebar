@@ -11,8 +11,8 @@ android {
         applicationId = "app.cockpit.phone"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
 
     signingConfigs {
