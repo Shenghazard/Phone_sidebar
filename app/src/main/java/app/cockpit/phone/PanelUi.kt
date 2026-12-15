@@ -40,9 +40,7 @@ class PanelUi(
     private val buds = Ui.text(ctx, "–", 12f)
     private val screen = Ui.text(ctx, "–", 12f)
     private val alarm = Ui.text(ctx, "–", 12f)
-    private val media = FrameLayout(ctx)
     private val shelfRow = Ui.row(ctx, 7)
-    private val toggles = Ui.row(ctx, 6)
 
     init {
         // Header
@@ -66,12 +64,8 @@ class PanelUi(
             addView(chip("Screen", screen) { if (!Stats.hasUsageAccess(ctx)) { Actions.usageSettings(ctx); onClose() } }, Ui.weighted())
             addView(chip("Alarm", alarm) { Actions.start(ctx, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)); onClose() }, Ui.weighted())
         })
-        // Toggles
-        root.addView(toggles)
         // App pairs first when unfolded: that's what the big screen is for
         if (unfolded) root.addView(pairsSection())
-        // Now playing
-        root.addView(media)
         // Shelf
         root.addView(Ui.row(ctx, 6).apply {
             addView(Ui.cap(ctx, "Shelf · clips and screenshots"), Ui.weighted())
@@ -83,7 +77,6 @@ class PanelUi(
         root.addView(shelfRow)
         // Pins + Ask Claude
         root.addView(pinsRow())
-        buildToggles()
     }
 
     private fun chip(title: String, value: TextView, click: () -> Unit) = Ui.col(ctx, 3).apply {
@@ -93,26 +86,6 @@ class PanelUi(
         value.maxLines = 1; value.ellipsize = TextUtils.TruncateAt.END
         addView(value)
         setOnClickListener { click() }
-    }
-
-    private fun buildToggles() {
-        toggles.removeAllViews()
-        fun t(label: String, on: Boolean, act: () -> Unit) = Ui.text(ctx, label, 9.5f, if (on) Ui.CYAN else Ui.TEXT, mono = true).apply {
-            gravity = Gravity.CENTER
-            background = Ui.circle(ctx, if (on) Color.parseColor("#295EF2FF") else Color.parseColor("#12FFFFFF"),
-                if (on) Color.parseColor("#8C5EF2FF") else Color.parseColor("#24FFFFFF"))
-            setOnClickListener { act() }
-        }
-        val size = ctx.dp(44)
-        val items = listOf(
-            t("WIFI", false) { Actions.wifi(ctx); onClose() },
-            t("BT", false) { Actions.bluetooth(ctx); onClose() },
-            t("DND", Actions.dndOn(ctx)) { Actions.toggleDnd(ctx); buildToggles() },
-            t("TORCH", Actions.torchOn) { Actions.toggleTorch(ctx); buildToggles() },
-            t("ROTATE", Actions.autoRotateOn(ctx)) { Actions.toggleRotate(ctx); buildToggles() },
-        )
-        toggles.gravity = Gravity.CENTER
-        items.forEach { toggles.addView(it, LinearLayout.LayoutParams(size, size)) }
     }
 
     private fun pairsSection(): View = Ui.col(ctx, 6).apply {
@@ -182,7 +155,7 @@ class PanelUi(
 
     // ------------------------------------------------------------------ refresh
 
-    fun refresh() { refreshStats(); refreshMedia(); refreshShelf() }
+    fun refresh() { refreshStats(); refreshShelf() }
 
     fun refreshStats() {
         val b = Stats.battery(ctx)
@@ -202,33 +175,6 @@ class PanelUi(
         buds.text = Stats.earbuds(ctx) ?: "None"
         screen.text = Stats.screenTime(ctx)
         alarm.text = Stats.nextAlarm(ctx)
-    }
-
-    fun refreshMedia() {
-        media.removeAllViews()
-        val playing = Media.playing(ctx)
-        val row = Ui.row(ctx, 10).apply {
-            background = Ui.lens(ctx, 14)
-            setPadding(ctx.dp(10), ctx.dp(9), ctx.dp(10), ctx.dp(9))
-            addView(View(ctx).apply {
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.ROSE, Color.parseColor("#5865F2"))).apply {
-                    cornerRadius = ctx.dp(9).toFloat()
-                }
-                alpha = if (playing) 1f else 0.4f
-            }, LinearLayout.LayoutParams(ctx.dp(34), ctx.dp(34)))
-            addView(Ui.col(ctx, 3).apply {
-                addView(Ui.text(ctx, if (playing) "Playing" else "Music", 12.5f))
-                addView(Ui.cap(ctx, if (playing) "Controls your current app" else "Paused or nothing playing"))
-            }, Ui.weighted())
-            fun b(s: String, a: () -> Unit) = Ui.text(ctx, s, 15f).apply {
-                setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
-                setOnClickListener { a(); postDelayed({ refreshMedia() }, 400) }
-            }
-            addView(b("⏮") { Media.previous(ctx) })
-            addView(b(if (playing) "⏸" else "▶") { Media.playPause(ctx) })
-            addView(b("⏭") { Media.next(ctx) })
-        }
-        media.addView(row)
     }
 
     fun refreshShelf() {

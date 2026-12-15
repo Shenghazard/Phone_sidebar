@@ -5,8 +5,8 @@ and a slim docked column of lenses on the unfolded inner screen.
 
 - Rings: battery, temperature, storage (cyan / amber / rose)
 - Charging speed and time to full, earbuds battery, screen time, next alarm
-- Toggles: Wi-Fi and Bluetooth panels, Do Not Disturb, torch, auto-rotate
-- Music controls (play/pause/skip as media keys), live pill when charging starts
+- Live pill when charging starts
+- No toggles or music controls: ColorOS Control Center already has those
 - No notification access, SMS or accessibility permissions, so Play Protect's Singapore fraud check doesn't block the install
 - Shelf: copied text (saved when you open the panel or tap "Save clip") and today's screenshots; drag into apps
 - Pinned apps, Ask Claude, app pairs that open side by side on the inner screen

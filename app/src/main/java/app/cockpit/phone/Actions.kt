@@ -1,13 +1,10 @@
 package app.cockpit.phone
 
 import android.app.ActivityOptions
-import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Drawable
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -60,47 +57,7 @@ object Actions {
         runCatching { ctx.startActivity(if (i.`package` == null) Intent.createChooser(i, "Send to").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else i) }
     }
 
-    // ---- Quick toggles ----
-    // Android 10+ does not let apps switch Wi-Fi or Bluetooth directly, so those open the system mini panel.
-    fun wifi(ctx: Context) = start(ctx, Intent(Settings.Panel.ACTION_WIFI))
     fun bluetooth(ctx: Context) = start(ctx, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-    fun internet(ctx: Context) = start(ctx, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
-
-    fun dndOn(ctx: Context): Boolean =
-        ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
-
-    fun toggleDnd(ctx: Context): Boolean {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (!nm.isNotificationPolicyAccessGranted) {
-            start(ctx, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            toast(ctx, "Allow Cockpit to change Do Not Disturb")
-            return false
-        }
-        val on = !dndOn(ctx)
-        nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
-        return on
-    }
-
-    @Volatile var torchOn = false
-    fun toggleTorch(ctx: Context): Boolean {
-        val cm = ctx.getSystemService(CameraManager::class.java)
-        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-            ?: return false
-        return runCatching { cm.setTorchMode(id, !torchOn); torchOn = !torchOn; torchOn }.getOrDefault(false)
-    }
-
-    fun autoRotateOn(ctx: Context) = Settings.System.getInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-
-    fun toggleRotate(ctx: Context): Boolean {
-        if (!Settings.System.canWrite(ctx)) {
-            start(ctx, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}")))
-            toast(ctx, "Allow Cockpit to change auto-rotate")
-            return autoRotateOn(ctx)
-        }
-        val on = !autoRotateOn(ctx)
-        Settings.System.putInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (on) 1 else 0)
-        return on
-    }
 
     // ---- Settings shortcuts used by setup ----
     fun overlaySettings(ctx: Context) = start(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))

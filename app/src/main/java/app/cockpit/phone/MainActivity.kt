@@ -3,7 +3,6 @@ package app.cockpit.phone
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -66,12 +65,6 @@ class MainActivity : Activity() {
             Step("Earbud battery", "Nearby devices access, to read your earbuds' battery.",
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 3)
-            },
-            Step("Do Not Disturb toggle", "Optional.", getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) {
-                Actions.start(this, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-            },
-            Step("Auto-rotate toggle", "Optional.", Settings.System.canWrite(this)) {
-                Actions.start(this, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$packageName")))
             },
         )
         steps.forEach { list.addView(stepRow(it)) }

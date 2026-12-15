@@ -53,8 +53,6 @@ class CockpitService : Service() {
     private var pill: View? = null
     private var panelUi: PanelUi? = null
     private var dockUi: DockUi? = null
-    private var mediaListener: android.media.AudioManager.AudioPlaybackCallback? = null
-    private var wasPlaying = false
     private var wasCharging: Boolean? = null
     private var screenOn = true
 
@@ -88,7 +86,6 @@ class CockpitService : Service() {
         registerReceiver(receiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_BATTERY_CHANGED)
         })
-        mediaListener = Media.listen(this) { main.post { onMedia() } }
         layoutForScreen()
         main.postDelayed(ticker, 30_000)
     }
@@ -105,7 +102,6 @@ class CockpitService : Service() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(receiver) }
-        Media.stop(this, mediaListener)
         listOf(tab, dock, panel, pill).forEach { v -> v?.let { runCatching { wm.removeView(it) } } }
         super.onDestroy()
     }
@@ -332,14 +328,6 @@ class CockpitService : Service() {
         main.postDelayed({
             ui.animate().alpha(0f).scaleX(0.7f).setDuration(200).withEndAction { if (pill === ui) { remove(ui); pill = null } }.start()
         }, 4_000)
-    }
-
-    private fun onMedia() {
-        val playing = Media.playing(this)
-        if (playing != wasPlaying) {
-            wasPlaying = playing
-            panelUi?.refreshMedia(); dockUi?.refresh()
-        }
     }
 
     private fun onBattery() {
