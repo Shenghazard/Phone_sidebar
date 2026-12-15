@@ -206,37 +206,27 @@ class PanelUi(
 
     fun refreshMedia() {
         media.removeAllViews()
-        val now = Media.current(ctx)
-        if (now == null) {
-            if (!Media.allowed(ctx)) media.addView(Ui.text(ctx, "Tap to allow music controls", 11.5f, Ui.MUTED).apply {
-                setPadding(ctx.dp(2), ctx.dp(2), 0, ctx.dp(2))
-                setOnClickListener { onClose(); Actions.listenerSettings(ctx) }
-            })
-            media.visibility = if (Media.allowed(ctx)) View.GONE else View.VISIBLE
-            return
-        }
-        media.visibility = View.VISIBLE
+        val playing = Media.playing(ctx)
         val row = Ui.row(ctx, 10).apply {
             background = Ui.lens(ctx, 14)
             setPadding(ctx.dp(10), ctx.dp(9), ctx.dp(10), ctx.dp(9))
-            addView(ImageView(ctx).apply {
-                if (now.art != null) setImageBitmap(now.art) else background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.ROSE, Color.parseColor("#5865F2"))).apply { cornerRadius = ctx.dp(9).toFloat() }
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                clipToOutline = true
-                outlineProvider = object : android.view.ViewOutlineProvider() {
-                    override fun getOutline(v: View, o: android.graphics.Outline) = o.setRoundRect(0, 0, v.width, v.height, ctx.dp(9).toFloat())
+            addView(View(ctx).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.ROSE, Color.parseColor("#5865F2"))).apply {
+                    cornerRadius = ctx.dp(9).toFloat()
                 }
-            }, LinearLayout.LayoutParams(ctx.dp(38), ctx.dp(38)))
+                alpha = if (playing) 1f else 0.4f
+            }, LinearLayout.LayoutParams(ctx.dp(34), ctx.dp(34)))
             addView(Ui.col(ctx, 3).apply {
-                addView(Ui.text(ctx, now.title, 12.5f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-                addView(Ui.cap(ctx, listOf(now.artist, now.app).filter { it.isNotBlank() }.joinToString(" · ")).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                addView(Ui.text(ctx, if (playing) "Playing" else "Music", 12.5f))
+                addView(Ui.cap(ctx, if (playing) "Controls your current app" else "Paused or nothing playing"))
             }, Ui.weighted())
-            val tc = now.controller.transportControls
-            fun b(s: String, a: () -> Unit) = Ui.text(ctx, s, 15f).apply { setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4)); setOnClickListener { a() } }
-            addView(b("⏮") { tc.skipToPrevious() })
-            addView(b(if (now.playing) "⏸" else "▶") { if (now.playing) tc.pause() else tc.play() })
-            addView(b("⏭") { tc.skipToNext() })
+            fun b(s: String, a: () -> Unit) = Ui.text(ctx, s, 15f).apply {
+                setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
+                setOnClickListener { a(); postDelayed({ refreshMedia() }, 400) }
+            }
+            addView(b("⏮") { Media.previous(ctx) })
+            addView(b(if (playing) "⏸" else "▶") { Media.playPause(ctx) })
+            addView(b("⏭") { Media.next(ctx) })
         }
         media.addView(row)
     }

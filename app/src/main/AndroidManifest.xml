@@ -15,8 +15,19 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        xmlns:tools="http://schemas.android.com/tools" tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- See launchable apps (for pinning) without the broad "all packages" permission -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <package android:name="com.anthropic.claude" />
+    </queries>
 
     <application
         android:label="Cockpit"
@@ -72,15 +83,6 @@
                 android:value="Floating edge tab and panel shown over other apps (user-enabled desktop-style sidebar)" />
         </service>
 
-        <service
-            android:name=".MediaListener"
-            android:exported="true"
-            android:label="Cockpit music controls"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
 
         <receiver
             android:name=".BootReceiver"

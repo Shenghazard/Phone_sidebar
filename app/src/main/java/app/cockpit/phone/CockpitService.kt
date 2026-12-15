@@ -16,7 +16,6 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.media.session.MediaSessionManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -54,8 +53,8 @@ class CockpitService : Service() {
     private var pill: View? = null
     private var panelUi: PanelUi? = null
     private var dockUi: DockUi? = null
-    private var mediaListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
-    private var lastTrack: String? = null
+    private var mediaListener: android.media.AudioManager.AudioPlaybackCallback? = null
+    private var wasPlaying = false
     private var wasCharging: Boolean? = null
     private var screenOn = true
 
@@ -336,11 +335,11 @@ class CockpitService : Service() {
     }
 
     private fun onMedia() {
-        val now = Media.current(this)
-        val key = now?.takeIf { it.playing }?.let { it.title + it.artist }
-        if (key != null && key != lastTrack && !landscape) showPill(now.title, now.artist.take(18), Ui.CYAN)
-        lastTrack = key
-        panelUi?.refreshMedia(); dockUi?.refresh()
+        val playing = Media.playing(this)
+        if (playing != wasPlaying) {
+            wasPlaying = playing
+            panelUi?.refreshMedia(); dockUi?.refresh()
+        }
     }
 
     private fun onBattery() {

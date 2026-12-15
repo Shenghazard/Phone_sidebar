@@ -35,7 +35,7 @@ class DockUi(
         root.removeAllViews()
         listOf(battery, temp, storage).forEach { r -> root.addView(lens(r) { onOpenPanel() }, LinearLayout.LayoutParams(size, size)) }
         music.scaleType = ImageView.ScaleType.CENTER_CROP
-        root.addView(lens(music) { onOpenPanel() }, LinearLayout.LayoutParams(size, size))
+        root.addView(lens(music) { Media.playPause(ctx); refresh() }, LinearLayout.LayoutParams(size, size))
         root.addView(lens(Ui.cap(ctx, "PAIRS", Ui.CYAN).apply { textSize = 7.5f }) { onOpenPanel() }, LinearLayout.LayoutParams(size, size))
         root.addView(lens(Ui.text(ctx, "✳", 17f, Color.parseColor("#05060A")), Ui.TEXT) { Actions.askClaude(ctx) }, LinearLayout.LayoutParams(size, size))
         prefs.pins.take(4).forEach { pkg ->
@@ -53,11 +53,9 @@ class DockUi(
         temp.percent = (b.tempC - 25f) / 23f * 100f; temp.label = "%.0f°".format(b.tempC)
         val (sp, _) = Stats.storage()
         storage.percent = sp.toFloat(); storage.label = "$sp"
-        val now = Media.current(ctx)
-        (music.parent as? View)?.visibility = if (now == null) View.GONE else View.VISIBLE
+        (music.parent as? View)?.visibility = if (Media.playing(ctx)) View.VISIBLE else View.GONE
         music.layoutParams = FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.CENTER)
-        if (now?.art != null) music.setImageBitmap(now.art)
-        else music.setImageDrawable(android.graphics.drawable.GradientDrawable(
+        music.setImageDrawable(android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(Ui.ROSE, Color.parseColor("#5865F2"))).apply { cornerRadius = ctx.dp(6).toFloat() })
     }
 }
