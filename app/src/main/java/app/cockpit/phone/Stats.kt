@@ -113,24 +113,6 @@ object Stats {
         return ctx.packageManager.queryIntentActivities(i, 0).map { it.activityInfo.packageName }.toSet() + ctx.packageName
     }
 
-    /** The two most recent foreground apps (for "Save current pair"). */
-    fun recentTwoApps(ctx: Context): List<String> {
-        if (!hasUsageAccess(ctx)) return emptyList()
-        val usm = ctx.getSystemService(UsageStatsManager::class.java)
-        val now = System.currentTimeMillis()
-        val ev = usm.queryEvents(now - 30 * 60_000, now)
-        val e = UsageEvents.Event()
-        val order = ArrayList<String>()
-        val skip = launcherPackages(ctx) + "com.android.systemui"
-        while (ev.hasNextEvent()) {
-            ev.getNextEvent(e)
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.packageName !in skip) {
-                order.remove(e.packageName); order.add(e.packageName)
-            }
-        }
-        return order.takeLast(2).reversed()
-    }
-
     /**
      * Connected Bluetooth audio device battery, e.g. "Buds 70%".
      * BluetoothDevice#getBatteryLevel is not public SDK, so this is best effort and returns null when unavailable.

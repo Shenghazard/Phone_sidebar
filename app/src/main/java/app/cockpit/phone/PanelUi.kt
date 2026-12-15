@@ -64,8 +64,6 @@ class PanelUi(
             addView(chip("Screen", screen) { if (!Stats.hasUsageAccess(ctx)) { Actions.usageSettings(ctx); onClose() } }, Ui.weighted())
             addView(chip("Alarm", alarm) { Actions.start(ctx, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)); onClose() }, Ui.weighted())
         })
-        // App pairs first when unfolded: that's what the big screen is for
-        if (unfolded) root.addView(pairsSection())
         // Shelf
         root.addView(Ui.row(ctx, 6).apply {
             addView(Ui.cap(ctx, "Shelf · clips and screenshots"), Ui.weighted())
@@ -86,48 +84,6 @@ class PanelUi(
         value.maxLines = 1; value.ellipsize = TextUtils.TruncateAt.END
         addView(value)
         setOnClickListener { click() }
-    }
-
-    private fun pairsSection(): View = Ui.col(ctx, 6).apply {
-        addView(Ui.row(ctx, 6).apply {
-            addView(Ui.cap(ctx, "App pairs · tap to open side by side"), Ui.weighted())
-            addView(Ui.cap(ctx, "+ Save current", Ui.CYAN).apply {
-                setPadding(ctx.dp(6), ctx.dp(4), 0, ctx.dp(4))
-                setOnClickListener { saveCurrentPair() }
-            })
-        })
-        val pairs = prefs.pairs
-        if (pairs.isEmpty()) addView(Ui.text(ctx, "Open two apps side by side, then tap “Save current”.", 11.5f, Ui.MUTED))
-        pairs.forEach { p ->
-            addView(Ui.row(ctx, 10).apply {
-                background = Ui.lens(ctx, 14)
-                setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8))
-                addView(pairIcon(p.a, p.b))
-                addView(Ui.text(ctx, p.name.ifBlank { "${Actions.label(ctx, p.a)} + ${Actions.label(ctx, p.b)}" }, 12.5f).apply {
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                }, Ui.weighted())
-                setOnClickListener { onClose(); Actions.openPair(ctx, p.a, p.b) }
-                setOnLongClickListener {
-                    prefs.pairs = prefs.pairs.filterNot { it == p }
-                    Actions.toast(ctx, "Pair removed"); onClose(); true
-                }
-            })
-        }
-    }
-
-    private fun pairIcon(a: String, b: String) = LinearLayout(ctx).apply {
-        listOf(a, b).forEach { pkg ->
-            addView(ImageView(ctx).apply { setImageDrawable(Actions.icon(ctx, pkg)) }, LinearLayout.LayoutParams(ctx.dp(22), ctx.dp(22)).apply { marginEnd = ctx.dp(2) })
-        }
-    }
-
-    private fun saveCurrentPair() {
-        if (!Stats.hasUsageAccess(ctx)) { Actions.usageSettings(ctx); Actions.toast(ctx, "Allow usage access to save pairs"); onClose(); return }
-        val two = Stats.recentTwoApps(ctx)
-        if (two.size < 2) { Actions.toast(ctx, "Open two apps first"); return }
-        prefs.pairs = (listOf(Prefs.Pair(two[0], two[1], "")) + prefs.pairs).distinctBy { it.a + it.b }
-        Actions.toast(ctx, "Saved ${Actions.label(ctx, two[0])} + ${Actions.label(ctx, two[1])}")
-        onClose()
     }
 
     private fun pinsRow(): View = LinearLayout(ctx).apply {

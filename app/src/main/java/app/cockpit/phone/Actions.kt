@@ -28,9 +28,6 @@ object Actions {
         return runCatching { ctx.startActivity(i); true }.getOrDefault(false)
     }
 
-    /** Open two apps side by side (see PairActivity for how). */
-    fun openPair(ctx: Context, a: String, b: String) = PairActivity.open(ctx, a, b)
-
     fun askClaude(ctx: Context, text: String? = null) {
         val pm = ctx.packageManager
         val app = pm.getLaunchIntentForPackage(CLAUDE_PKG)

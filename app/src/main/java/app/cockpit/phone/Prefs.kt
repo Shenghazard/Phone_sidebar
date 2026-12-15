@@ -5,26 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Small JSON-backed store: pinned apps, app pairs and the clip shelf. */
+/** Small JSON-backed store: pinned apps and the clip shelf. */
 class Prefs(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
 
     var pins: List<String>
         get() = sp.getString("pins", null)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = sp.edit().putString("pins", v.distinct().take(MAX_PINS).joinToString(",")).apply()
-
-    data class Pair(val a: String, val b: String, val name: String)
-
-    var pairs: List<Pair>
-        get() = runCatching {
-            val arr = JSONArray(sp.getString("pairs", "[]"))
-            (0 until arr.length()).map { arr.getJSONObject(it).let { o -> Pair(o.getString("a"), o.getString("b"), o.optString("n")) } }
-        }.getOrDefault(emptyList())
-        set(v) {
-            val arr = JSONArray()
-            v.take(6).forEach { arr.put(JSONObject().put("a", it.a).put("b", it.b).put("n", it.name)) }
-            sp.edit().putString("pairs", arr.toString()).apply()
-        }
 
     var tabY: Float
         get() = sp.getFloat("tabY", 0.35f)

@@ -33,7 +33,6 @@ class DockUi(
     private fun build() {
         root.removeAllViews()
         listOf(battery, temp, storage).forEach { r -> root.addView(lens(r) { onOpenPanel() }, LinearLayout.LayoutParams(size, size)) }
-        root.addView(lens(Ui.cap(ctx, "PAIRS", Ui.CYAN).apply { textSize = 7.5f }) { onOpenPanel() }, LinearLayout.LayoutParams(size, size))
         root.addView(lens(Ui.text(ctx, "✳", 17f, Color.parseColor("#05060A")), Ui.TEXT) { Actions.askClaude(ctx) }, LinearLayout.LayoutParams(size, size))
         prefs.pins.take(4).forEach { pkg ->
             root.addView(lens(ImageView(ctx).apply {

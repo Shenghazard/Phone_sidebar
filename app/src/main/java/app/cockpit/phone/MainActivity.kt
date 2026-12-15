@@ -57,7 +57,7 @@ class MainActivity : Activity() {
             Step("Allow auto launch", "ColorOS: turn Cockpit on in Auto launch, then in App info > Battery pick “Allow background activity”. Can't be checked automatically.", null) {
                 Actions.colorOsAutoLaunch(this)
             },
-            Step("Screen time and app pairs", "Usage access, used only on this phone.", Stats.hasUsageAccess(this)) { Actions.usageSettings(this) },
+            Step("Screen time", "Usage access, used only on this phone.", Stats.hasUsageAccess(this)) { Actions.usageSettings(this) },
             Step("Screenshots on the shelf", "Photo access, to show today's screenshots.",
                 checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(arrayOf(Manifest.permission.READ_MEDIA_IMAGES), 2)

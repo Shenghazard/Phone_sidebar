@@ -9,7 +9,7 @@ and a slim docked column of lenses on the unfolded inner screen.
 - No toggles or music controls: ColorOS Control Center already has those
 - No notification access, SMS or accessibility permissions, so Play Protect's Singapore fraud check doesn't block the install
 - Shelf: copied text (saved when you open the panel or tap "Save clip") and today's screenshots; drag into apps
-- Pinned apps, Ask Claude, app pairs that open side by side on the inner screen
+- Pinned apps and Ask Claude
 - Home screen widget with the three rings
 
 No internet permission. Nothing leaves the phone.
