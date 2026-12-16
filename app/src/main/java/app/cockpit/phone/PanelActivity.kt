@@ -42,21 +42,28 @@ class PanelActivity : Activity(), PanelHost {
             setGravity((if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL)
             attributes = attributes.apply { x = dp(offset); dimAmount = 0f }
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            val blur = windowManager.isCrossWindowBlurEnabled && !getSystemService(PowerManager::class.java).isPowerSaveMode
-            if (blur) {
-                setBackgroundBlurRadius(dp(30))
-                setBackgroundDrawable(Ui.rimGlass(this@PanelActivity, Color.parseColor("#99080B12")))
-            } else {
-                setBackgroundDrawable(Ui.rimGlass(this@PanelActivity, Color.parseColor("#F2080B12")))
-            }
         }
         setFinishOnTouchOutside(true)
 
         ui = PanelUi(this, prefs)
         setContentView(ui.root)
+        // Blur needs the window's decor view, which exists only after setContentView.
+        applyGlass()
         ui.root.translationX = (if (left) -1 else 1) * dp(40).toFloat()
         ui.root.alpha = 0f
         ui.root.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.1f)).start()
+    }
+
+    private fun applyGlass() {
+        val blur = windowManager.isCrossWindowBlurEnabled && !getSystemService(PowerManager::class.java).isPowerSaveMode
+        runCatching {
+            if (blur) {
+                window.setBackgroundDrawable(Ui.rimGlass(this, Color.parseColor("#99080B12")))
+                window.setBackgroundBlurRadius(dp(30))
+            } else {
+                window.setBackgroundDrawable(Ui.rimGlass(this, Color.parseColor("#F2080B12")))
+            }
+        }.onFailure { window.setBackgroundDrawable(Ui.rimGlass(this, Color.parseColor("#F2080B12"))) }
     }
 
     override val ctx: Context get() = this

@@ -95,6 +95,8 @@ class CockpitService : Service() {
         Crash.install(this)
         wm = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
+        // 0.8 fixed the frosted panel crash: give the real window another chance once.
+        if (prefs.once("retry-glass", "8")) prefs.overlayPanel = false
         startForegroundNotice()
         registerReceiver(receiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
