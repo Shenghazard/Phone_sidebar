@@ -61,6 +61,8 @@ class CockpitService : Service() {
     private var pulse: ValueAnimator? = null
     private var nudgeColor = 0
     private var nudgeUntil = 0L
+    private var overlayPanel: View? = null
+    private var overlayUi: PanelUi? = null
 
     private val unfolded get() = resources.configuration.smallestScreenWidthDp >= 600
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -68,7 +70,7 @@ class CockpitService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; PanelActivity.close(); stopPulse() }
+                Intent.ACTION_SCREEN_OFF -> { screenOn = false; PanelActivity.close(); closeOverlayPanel(); stopPulse() }
                 Intent.ACTION_SCREEN_ON -> { screenOn = true; tint(); dockUi?.refresh(); alarmEve() }
                 Intent.ACTION_USER_PRESENT -> { prefs.unlocks = prefs.unlocks + 1; alarmEve() }
                 Intent.ACTION_BATTERY_CHANGED -> onBattery()
@@ -90,6 +92,7 @@ class CockpitService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Crash.install(this)
         wm = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
         startForegroundNotice()
@@ -119,13 +122,13 @@ class CockpitService : Service() {
         stopPulse()
         runCatching { unregisterReceiver(receiver) }
         runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermal) }
-        listOf(tab, dock, pill).forEach { remove(it) }
+        listOf(tab, dock, pill, overlayPanel).forEach { remove(it) }
         super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        PanelActivity.close() // fold/unfold and rotation
+        PanelActivity.close(); closeOverlayPanel() // fold/unfold and rotation
         layoutForScreen()
     }
 
@@ -178,7 +181,91 @@ class CockpitService : Service() {
         else if (!(landscape && prefs.hideInLandscape)) showTab()
     }
 
-    private fun openPanel() = PanelActivity.toggle(this, if (dock != null) 64 else 12)
+    /**
+     * Opens the panel as a floating window (real blur). Some ColorOS builds silently block an app from
+     * opening a window from the background; if it hasn't appeared within 0.7 s we show the same panel
+     * as an overlay instead, and remember to go straight to the overlay next time.
+     */
+    private fun openPanel() {
+        if (overlayPanel != null) { closeOverlayPanel(); return }
+        if (PanelActivity.isOpen) { PanelActivity.close(); return }
+        if (prefs.overlayPanel) { showOverlayPanel(); return }
+        val asked = System.currentTimeMillis()
+        PanelActivity.toggle(this, offsetDp())
+        main.postDelayed({
+            if (PanelActivity.lastShownAt < asked && !PanelActivity.isOpen) {
+                prefs.overlayPanel = true
+                Crash.note(this, "Panel window was blocked by the system at ${java.util.Date()}; using the overlay panel.")
+                showOverlayPanel()
+            }
+        }, 700)
+    }
+
+    private fun offsetDp() = if (dock != null) 64 else 12
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showOverlayPanel() {
+        val left = prefs.tabLeft
+        lateinit var root: FrameLayout
+        val host = object : PanelHost {
+            override val ctx: Context get() = this@CockpitService
+            override fun close() = closeOverlayPanel()
+            override fun fade(alpha: Float) { root.animate().alpha(alpha).setDuration(150).start() }
+            override fun pickShortcut() {
+                closeOverlayPanel()
+                startActivity(Intent(this@CockpitService, MainActivity::class.java).putExtra(MainActivity.EXTRA_PICK_SHORTCUT, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+        val ui = PanelUi(host, prefs)
+        root = object : FrameLayout(this) {
+            private var downX = 0f; private var downY = 0f; private var swiping = false
+            override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+                if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP) { closeOverlayPanel(); return true }
+                return super.dispatchKeyEvent(event)
+            }
+            override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_OUTSIDE -> { closeOverlayPanel(); return true }
+                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; swiping = false }
+                    MotionEvent.ACTION_MOVE -> if (!swiping) {
+                        val dx = e.rawX - downX; val dy = e.rawY - downY
+                        if (abs(dx) > dp(28) && abs(dx) > abs(dy) * 1.5f) {
+                            swiping = true
+                            super.dispatchTouchEvent(MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL })
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> if (swiping) { ui.swipe(if (e.rawX < downX) 1 else -1); swiping = false; return true }
+                }
+                return if (swiping) true else super.dispatchTouchEvent(e)
+            }
+        }
+        ui.root.background = Ui.rimGlass(this, Color.parseColor("#F2080B12"))
+        root.addView(ui.root, FrameLayout.LayoutParams(dp(if (unfolded) 330 else 304), FrameLayout.LayoutParams.WRAP_CONTENT))
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            x = dp(offsetDp())
+        }
+        runCatching { wm.addView(root, lp) }.onFailure { Crash.note(this, "Overlay panel failed: $it"); return }
+        overlayPanel = root; overlayUi = ui
+        ui.root.translationX = (if (left) -1 else 1) * dp(40).toFloat(); ui.root.alpha = 0f
+        ui.root.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.1f)).start()
+        // The overlay has focus now, so the clipboard may be readable.
+        main.postDelayed({ if (overlayUi === ui && ui.saveClipboard(quiet = true) && prefs.lastPage == 1) ui.show(1, 0) }, 200)
+        val tick = object : Runnable { override fun run() { if (overlayUi === ui) { ui.refresh(); main.postDelayed(this, 5_000) } } }
+        main.postDelayed(tick, 5_000)
+    }
+
+    private fun closeOverlayPanel() {
+        val v = overlayPanel ?: return
+        overlayPanel = null; overlayUi = null
+        remove(v)
+    }
 
     // ------------------------------------------------------------------ edge tab
 
@@ -287,7 +374,7 @@ class CockpitService : Service() {
     // ------------------------------------------------------------------ the tab grows into a pill
 
     private fun showPill(icon: String, text: String, sub: String, color: Int) {
-        if (!screenOn || (tab == null && dock == null) || PanelActivity.isOpen) return
+        if (!screenOn || (tab == null && dock == null) || PanelActivity.isOpen || overlayPanel != null) return
         remove(pill)
         val left = prefs.tabLeft
         val ui = Ui.row(this, 8).apply {

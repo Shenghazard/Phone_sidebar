@@ -22,7 +22,7 @@ import kotlin.math.abs
  *  - the panel is the focused app, so it may read the clipboard and save it to the shelf
  * In battery saver, or if the phone has blur turned off, it falls back to a solid dark plate.
  */
-class PanelActivity : Activity() {
+class PanelActivity : Activity(), PanelHost {
 
     private lateinit var prefs: Prefs
     private lateinit var ui: PanelUi
@@ -31,6 +31,7 @@ class PanelActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         current = WeakReference(this)
         prefs = Prefs(this)
         val left = prefs.tabLeft
@@ -51,12 +52,17 @@ class PanelActivity : Activity() {
         }
         setFinishOnTouchOutside(true)
 
-        ui = PanelUi(this, prefs) { finish() }
+        ui = PanelUi(this, prefs)
         setContentView(ui.root)
         ui.root.translationX = (if (left) -1 else 1) * dp(40).toFloat()
         ui.root.alpha = 0f
         ui.root.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.1f)).start()
     }
+
+    override val ctx: Context get() = this
+    override fun close() = finish()
+    override fun fade(alpha: Float) { window.decorView.animate().alpha(alpha).setDuration(150).start() }
+    override fun pickShortcut() = Shortcuts.pickApp(this)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -64,7 +70,7 @@ class PanelActivity : Activity() {
         if (hasFocus && ui.saveClipboard(quiet = true) && prefs.lastPage == 1) ui.show(1, 0)
     }
 
-    override fun onResume() { super.onResume(); main.post(ticker) }
+    override fun onResume() { super.onResume(); lastShownAt = System.currentTimeMillis(); main.post(ticker) }
     override fun onPause() { main.removeCallbacks(ticker); super.onPause() }
     /** Set while an app's shortcut picker is open, so the panel waits for its answer instead of closing. */
     var awaitingResult = false
@@ -100,12 +106,24 @@ class PanelActivity : Activity() {
     companion object {
         const val EXTRA_OFFSET_DP = "offset"
         private var current: WeakReference<PanelActivity>? = null
+        /** When the panel window last actually appeared; the service uses it to detect ColorOS blocking it. */
+        @Volatile var lastShownAt = 0L
         val isOpen get() = current?.get()?.isFinishing == false
 
         fun toggle(ctx: Context, offsetDp: Int) {
             current?.get()?.takeIf { !it.isFinishing }?.let { it.finish(); return }
-            ctx.startActivity(Intent(ctx, PanelActivity::class.java).putExtra(EXTRA_OFFSET_DP, offsetDp)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            val i = Intent(ctx, PanelActivity::class.java).putExtra(EXTRA_OFFSET_DP, offsetDp)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            // Start through a PendingIntent that explicitly allows a start from the background (we hold
+            // "display over other apps", which Android accepts for this); plain startActivity as a fallback.
+            val sent = runCatching {
+                val pi = android.app.PendingIntent.getActivity(ctx, 11, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+                val opts = android.app.ActivityOptions.makeBasic().apply {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                }
+                pi.send(ctx, 0, null, null, null, null, opts.toBundle())
+            }.isSuccess
+            if (!sent) runCatching { ctx.startActivity(i) }
         }
 
         fun close() { current?.get()?.finish() }

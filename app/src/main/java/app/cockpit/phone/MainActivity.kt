@@ -28,7 +28,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         prefs = Prefs(this)
+        if (intent?.getBooleanExtra(EXTRA_PICK_SHORTCUT, false) == true) Shortcuts.pickApp(this)
         list = Ui.col(this, 12).apply { setPadding(dp(20), dp(28), dp(20), dp(40)) }
         setContentView(ScrollView(this).apply { addView(list); isFillViewport = true })
     }
@@ -86,7 +88,36 @@ class MainActivity : Activity() {
 
         list.addView(Ui.cap(this, "Pinned apps (${prefs.pins.size}/${Prefs.MAX_PINS})"))
         list.addView(pinsEditor())
+
+        list.addView(Ui.cap(this, "Panel style"))
+        list.addView(switchRow("Frosted glass panel (turn off if the panel won't open)", !prefs.overlayPanel) { prefs.overlayPanel = !it })
+        list.addView(button("Open the panel now") { CockpitService.start(this, CockpitService.ACTION_OPEN) })
+
+        Crash.last(this)?.let { err ->
+            list.addView(Ui.cap(this, "Last problem", Ui.AMBER))
+            list.addView(Ui.text(this, err.take(1_200), 11f, Ui.MUTED, mono = true).apply {
+                background = Ui.lens(this@MainActivity, 12)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setTextIsSelectable(true)
+            })
+            list.addView(Ui.row(this, 10).apply {
+                addView(button("Copy") {
+                    getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Cockpit error", err))
+                    Actions.toast(this@MainActivity, "Copied. Paste it to Claude.")
+                })
+                addView(button("Clear") { Crash.clear(this@MainActivity); build() })
+            })
+        }
     }
+
+    @Deprecated("one call")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        Shortcuts.onResult(this, prefs, requestCode, resultCode, data)
+    }
+
+    companion object { const val EXTRA_PICK_SHORTCUT = "pickShortcut" }
 
     private fun relayout() = CockpitService.start(this, CockpitService.ACTION_RELAYOUT)
 

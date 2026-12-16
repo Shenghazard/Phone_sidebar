@@ -42,6 +42,11 @@ class Prefs(private val ctx: Context) {
         get() = sp.getInt("page", 0)
         set(v) = sp.edit().putInt("page", v).apply()
 
+    /** True once we've seen ColorOS block the floating panel window; then the overlay panel is used. */
+    var overlayPanel: Boolean
+        get() = sp.getBoolean("overlayPanel", false)
+        set(v) = sp.edit().putBoolean("overlayPanel", v).apply()
+
     var nudge80: Boolean
         get() = sp.getBoolean("nudge80", true)
         set(v) = sp.edit().putBoolean("nudge80", v).apply()

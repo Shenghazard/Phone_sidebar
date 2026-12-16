@@ -1,6 +1,5 @@
 package app.cockpit.phone
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -25,9 +24,18 @@ import app.cockpit.phone.Ui.dp
  * The panel: three swipeable pages (Glance, Shelf, Apps). It reopens on the page used last.
  * Built in code to stay tiny; hosted by PanelActivity so it gets real window blur and clipboard access.
  */
-class PanelUi(private val act: Activity, private val prefs: Prefs, private val onClose: () -> Unit) {
+/** What hosts the panel: the floating PanelActivity, or an overlay window when ColorOS blocks the activity. */
+interface PanelHost {
+    val ctx: android.content.Context
+    fun close()
+    fun fade(alpha: Float)
+    fun pickShortcut()
+}
 
-    private val ctx = act
+class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
+
+    private val ctx = host.ctx
+    private val onClose: () -> Unit = { host.close() }
     val root: LinearLayout = Ui.col(ctx, 12).apply { setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(14)) }
 
     private val title = Ui.text(ctx, "", 17f, light = true)
@@ -255,7 +263,7 @@ class PanelUi(private val act: Activity, private val prefs: Prefs, private val o
             setOnClickListener {
                 val i = if (isImage) Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, Uri.parse(c.image)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 else Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, c.text)
-                ctx.startActivity(Intent.createChooser(i, "Send to"))
+                ctx.startActivity(Intent.createChooser(i, "Send to").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         })
         addView(Ui.cap(ctx, "✕").apply {
@@ -295,10 +303,10 @@ class PanelUi(private val act: Activity, private val prefs: Prefs, private val o
     private fun startDrag(v: View, data: ClipData): Boolean {
         val ok = v.startDragAndDrop(data, View.DragShadowBuilder(v), null, View.DRAG_FLAG_GLOBAL or View.DRAG_FLAG_GLOBAL_URI_READ)
         if (ok) {
-            act.window.decorView.animate().alpha(0.25f).setDuration(150).start()
+            host.fade(0.25f)
             v.setOnDragListener { _, e ->
                 if (e.action == android.view.DragEvent.ACTION_DRAG_ENDED) {
-                    act.window.decorView.animate().alpha(1f).setDuration(150).start()
+                    host.fade(1f)
                     if (e.result) onClose()
                 }
                 true
@@ -353,7 +361,7 @@ class PanelUi(private val act: Activity, private val prefs: Prefs, private val o
                 }
             })
         }
-        if (list.size < Prefs.MAX_SHORTCUTS) col.addView(pillButton("+ Add a shortcut (a chat, a route, a note…)") { Shortcuts.pickApp(act) })
+        if (list.size < Prefs.MAX_SHORTCUTS) col.addView(pillButton("+ Add a shortcut (a chat, a route, a note…)") { host.pickShortcut() })
         if (list.isNotEmpty()) col.addView(Ui.text(ctx, "Hold a shortcut to remove it.", 11f, Ui.MUTED))
         col.addView(pinsRow())
         return FrameLayout(ctx).apply { addView(col) }
