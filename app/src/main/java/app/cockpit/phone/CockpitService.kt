@@ -95,8 +95,6 @@ class CockpitService : Service() {
         Crash.install(this)
         wm = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
-        // 0.8 fixed the frosted panel crash: give the real window another chance once.
-        if (prefs.once("retry-glass", "8")) prefs.overlayPanel = false
         startForegroundNotice()
         registerReceiver(receiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
@@ -184,23 +182,13 @@ class CockpitService : Service() {
     }
 
     /**
-     * Opens the panel as a floating window (real blur). Some ColorOS builds silently block an app from
-     * opening a window from the background; if it hasn't appeared within 0.7 s we show the same panel
-     * as an overlay instead, and remember to go straight to the overlay next time.
+     * Opens the panel as an overlay. It never takes focus, so the app behind keeps running
+     * (videos and games don't pause). It only grabs focus for a moment when you tap "Save clipboard".
      */
     private fun openPanel() {
         if (overlayPanel != null) { closeOverlayPanel(); return }
-        if (PanelActivity.isOpen) { PanelActivity.close(); return }
-        if (prefs.overlayPanel) { showOverlayPanel(); return }
-        val asked = System.currentTimeMillis()
-        PanelActivity.toggle(this, offsetDp())
-        main.postDelayed({
-            if (PanelActivity.lastShownAt < asked && !PanelActivity.isOpen) {
-                prefs.overlayPanel = true
-                Crash.note(this, "Panel window was blocked by the system at ${java.util.Date()}; using the overlay panel.")
-                showOverlayPanel()
-            }
-        }, 700)
+        PanelActivity.close()
+        showOverlayPanel()
     }
 
     private fun offsetDp() = if (dock != null) 64 else 12
@@ -209,7 +197,19 @@ class CockpitService : Service() {
     private fun showOverlayPanel() {
         val left = prefs.tabLeft
         lateinit var root: FrameLayout
+        lateinit var lp: WindowManager.LayoutParams
         val host = object : PanelHost {
+            override fun withFocus(block: () -> Unit) {
+                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                runCatching { wm.updateViewLayout(root, lp) }
+                main.postDelayed({
+                    block()
+                    if (overlayPanel === root) {
+                        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        runCatching { wm.updateViewLayout(root, lp) }
+                    }
+                }, 250)
+            }
             override val ctx: Context get() = this@CockpitService
             override fun close() = closeOverlayPanel()
             override fun fade(alpha: Float) { root.animate().alpha(alpha).setDuration(150).start() }
@@ -242,12 +242,13 @@ class CockpitService : Service() {
                 return if (swiping) true else super.dispatchTouchEvent(e)
             }
         }
-        ui.root.background = Ui.rimGlass(this, Color.parseColor("#F2080B12"))
+        ui.root.background = Ui.rimGlass(this, Color.parseColor("#EB080B12"))
         root.addView(ui.root, FrameLayout.LayoutParams(dp(if (unfolded) 330 else 304), FrameLayout.LayoutParams.WRAP_CONTENT))
-        val lp = WindowManager.LayoutParams(
+        lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = (if (left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
@@ -257,8 +258,6 @@ class CockpitService : Service() {
         overlayPanel = root; overlayUi = ui
         ui.root.translationX = (if (left) -1 else 1) * dp(40).toFloat(); ui.root.alpha = 0f
         ui.root.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.1f)).start()
-        // The overlay has focus now, so the clipboard may be readable.
-        main.postDelayed({ if (overlayUi === ui && ui.saveClipboard(quiet = true) && prefs.lastPage == 1) ui.show(1, 0) }, 200)
         val tick = object : Runnable { override fun run() { if (overlayUi === ui) { ui.refresh(); main.postDelayed(this, 5_000) } } }
         main.postDelayed(tick, 5_000)
     }

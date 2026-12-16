@@ -89,8 +89,6 @@ class MainActivity : Activity() {
         list.addView(Ui.cap(this, "Pinned apps (${prefs.pins.size}/${Prefs.MAX_PINS})"))
         list.addView(pinsEditor())
 
-        list.addView(Ui.cap(this, "Panel style"))
-        list.addView(switchRow("Frosted glass panel (turn off if the panel won't open)", !prefs.overlayPanel) { prefs.overlayPanel = !it })
         list.addView(button("Open the panel now") { CockpitService.start(this, CockpitService.ACTION_OPEN) })
 
         Crash.last(this)?.let { err ->

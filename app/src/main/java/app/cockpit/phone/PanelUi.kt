@@ -30,6 +30,8 @@ interface PanelHost {
     fun close()
     fun fade(alpha: Float)
     fun pickShortcut()
+    /** Android only lets a focused window read the clipboard; run [block] while the panel briefly has focus. */
+    fun withFocus(block: () -> Unit)
 }
 
 class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
@@ -208,7 +210,7 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
         val col = Ui.col(ctx, 8)
         col.addView(Ui.row(ctx, 8).apply {
             addView(Ui.cap(ctx, "Kept after restart", Ui.MUTED), Ui.weighted())
-            addView(pillButton("+ Save clipboard") { saveClipboard(); show(1, 0) })
+            addView(pillButton("+ Save clipboard") { host.withFocus { saveClipboard(); show(1, 0) } })
         })
         val clips = prefs.shelf()
         val shots = latestScreenshots(2)

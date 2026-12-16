@@ -70,6 +70,7 @@ class PanelActivity : Activity(), PanelHost {
     override fun close() = finish()
     override fun fade(alpha: Float) { window.decorView.animate().alpha(alpha).setDuration(150).start() }
     override fun pickShortcut() = Shortcuts.pickApp(this)
+    override fun withFocus(block: () -> Unit) = block()
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
