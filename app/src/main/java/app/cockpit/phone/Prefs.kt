@@ -47,6 +47,9 @@ class Prefs(private val ctx: Context) {
         get() = sp.getBoolean("overlayPanel", false)
         set(v) = sp.edit().putBoolean("overlayPanel", v).apply()
 
+    fun raw(key: String, def: String): String = sp.getString(key, def) ?: def
+    fun putRaw(key: String, v: String) = sp.edit().putString(key, v).apply()
+
     var nudge80: Boolean
         get() = sp.getBoolean("nudge80", true)
         set(v) = sp.edit().putBoolean("nudge80", v).apply()

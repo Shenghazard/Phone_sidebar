@@ -62,6 +62,20 @@ class CockpitService : Service() {
     private var nudgeColor = 0
     private var nudgeUntil = 0L
     private var overlayPanel: View? = null
+
+    // ---- Game sessions ----
+    private lateinit var fg: Games.Foreground
+    private var game: String? = null
+    private var gameStart = 0L
+    private var gameStartPct = 0
+    private var gameCharged = false
+    private var gameHeat = Heat.COOL
+    private var screenOffAt = 0L
+    private var heatDot: View? = null
+    private val inGame get() = game != null
+    private val gameTick = object : Runnable {
+        override fun run() { pollGame(); if (screenOn) main.postDelayed(this, 5_000) }
+    }
     private var overlayUi: PanelUi? = null
 
     private val unfolded get() = resources.configuration.smallestScreenWidthDp >= 600
@@ -70,8 +84,16 @@ class CockpitService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { screenOn = false; PanelActivity.close(); closeOverlayPanel(); stopPulse() }
-                Intent.ACTION_SCREEN_ON -> { screenOn = true; tint(); dockUi?.refresh(); alarmEve() }
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false; screenOffAt = System.currentTimeMillis()
+                    PanelActivity.close(); closeOverlayPanel(); stopPulse(); main.removeCallbacks(gameTick)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true; tint(); dockUi?.refresh(); alarmEve()
+                    // A game left behind a long screen-off is over; close its session quietly.
+                    if (inGame && System.currentTimeMillis() - screenOffAt > 5 * 60_000) endGame(screenOffAt, announce = false)
+                    main.removeCallbacks(gameTick); main.post(gameTick)
+                }
                 Intent.ACTION_USER_PRESENT -> { prefs.unlocks = prefs.unlocks + 1; alarmEve() }
                 Intent.ACTION_BATTERY_CHANGED -> onBattery()
                 Intent.ACTION_POWER_CONNECTED -> main.postDelayed({ chargerPill() }, 2_500)
@@ -103,6 +125,8 @@ class CockpitService : Service() {
         })
         getSystemService(PowerManager::class.java).addThermalStatusListener(mainExecutor, thermal)
         heat = Stats.heat(this)
+        fg = Games.Foreground(this)
+        main.post(gameTick)
         val b = Stats.battery(this)
         if (prefs.unplugAt == 0L && !b.charging) { prefs.unplugAt = System.currentTimeMillis(); prefs.unplugPct = b.pct }
         layoutForScreen()
@@ -122,7 +146,7 @@ class CockpitService : Service() {
         stopPulse()
         runCatching { unregisterReceiver(receiver) }
         runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermal) }
-        listOf(tab, dock, pill, overlayPanel).forEach { remove(it) }
+        listOf(tab, dock, pill, overlayPanel, heatDot).forEach { remove(it) }
         super.onDestroy()
     }
 
@@ -374,8 +398,9 @@ class CockpitService : Service() {
 
     // ------------------------------------------------------------------ the tab grows into a pill
 
-    private fun showPill(icon: String, text: String, sub: String, color: Int) {
-        if (!screenOn || (tab == null && dock == null) || PanelActivity.isOpen || overlayPanel != null) return
+    private fun showPill(icon: String, text: String, sub: String, color: Int, evenInGame: Boolean = false) {
+        if (inGame && !evenInGame) return
+        if (!screenOn || PanelActivity.isOpen || overlayPanel != null) return
         remove(pill)
         val left = prefs.tabLeft
         val ui = Ui.row(this, 8).apply {
@@ -393,9 +418,12 @@ class CockpitService : Service() {
                 gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
                 x = dp(16)
                 y = (tabLp?.y ?: 0) + dp(36) - dp(17)
-            } else {
+            } else if (dock != null) {
                 gravity = Gravity.TOP or if (left) Gravity.START else Gravity.END
                 x = dp(60); y = dp(90)
+            } else {
+                gravity = Gravity.CENTER_VERTICAL or if (left) Gravity.START else Gravity.END
+                x = dp(16)
             }
         }
         runCatching { wm.addView(ui, lp) }
@@ -430,7 +458,67 @@ class CockpitService : Service() {
         val rising = h.ordinal > heat.ordinal
         heat = h
         tint(); dockUi?.refresh()
-        if (rising && h != Heat.COOL) showPill("●", h.label, h.note.uppercase(), h.color)
+        if (inGame && h.ordinal > gameHeat.ordinal) gameHeat = h
+        if (rising && h != Heat.COOL) { if (inGame) showHeatDot(h.color) else showPill("●", h.label, h.note.uppercase(), h.color) }
+    }
+
+    // ------------------------------------------------------------------ games
+
+    private fun pollGame() {
+        val pkg = fg.poll()
+        val isGame = pkg != null && Games.isGame(this, pkg)
+        when {
+            isGame && game == null -> startGame(pkg!!)
+            isGame && pkg != game -> { endGame(System.currentTimeMillis(), announce = false); startGame(pkg!!) }
+            !isGame && game != null && pkg != null -> endGame(System.currentTimeMillis(), announce = true)
+        }
+        if (inGame) Stats.battery(this).let { if (it.charging) gameCharged = true }
+    }
+
+    private fun startGame(pkg: String) {
+        game = pkg; gameStart = System.currentTimeMillis()
+        val b = Stats.battery(this)
+        gameStartPct = b.pct; gameCharged = b.charging; gameHeat = Stats.heat(this, b.tempC)
+        remove(pill); pill = null
+    }
+
+    /** Ends the session; when [announce], the tab shows a short summary: time played, battery used, heat. */
+    private fun endGame(at: Long, announce: Boolean) {
+        val pkg = game ?: return
+        game = null
+        val ms = at - gameStart
+        if (ms < 2 * 60_000) return
+        val b = Stats.battery(this)
+        val used = (gameStartPct - b.pct).coerceAtLeast(0)
+        Games.record(prefs, Games.Session(pkg, gameStart, ms, used, gameCharged, gameHeat))
+        if (!announce) return
+        val heatWord = when (gameHeat) { Heat.COOL -> "STAYED COOL"; Heat.WARM -> "GOT WARM"; Heat.HOT -> "GOT HOT" }
+        val batt = if (gameCharged) "CHARGING" else "$used%"
+        main.postDelayed({
+            showPill("🎮", "${Actions.label(this, pkg).take(16)} · ${Stats.dur(ms)}", "$batt · $heatWord", gameHeat.color)
+        }, 600)
+    }
+
+    /** Mid-game heat warning: a small glowing dot at the edge for 3 s. No text, no touch, nothing to dismiss. */
+    private fun showHeatDot(color: Int) {
+        if (!screenOn) return
+        remove(heatDot)
+        val v = View(this).apply {
+            background = Ui.circle(context, color, Color.TRANSPARENT)
+            elevation = dp(8).toFloat(); outlineSpotShadowColor = color; outlineAmbientShadowColor = color
+        }
+        val lp = overlayParams(dp(12), dp(12), touchable = false).apply {
+            gravity = Gravity.CENTER_VERTICAL or if (prefs.tabLeft) Gravity.START else Gravity.END
+            x = dp(6)
+        }
+        runCatching { wm.addView(v, lp) }
+        heatDot = v
+        val anim = ValueAnimator.ofFloat(1f, 0.35f).apply {
+            duration = 600; repeatMode = ValueAnimator.REVERSE; repeatCount = 4
+            addUpdateListener { v.alpha = it.animatedValue as Float }
+            start()
+        }
+        main.postDelayed({ anim.cancel(); if (heatDot === v) { remove(v); heatDot = null } }, 3_200)
     }
 
     private fun isAlarmEve(): Boolean {

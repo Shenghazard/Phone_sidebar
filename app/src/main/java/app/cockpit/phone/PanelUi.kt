@@ -44,9 +44,9 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
     private val tabs = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
     private val content = FrameLayout(ctx)
     private val dots = LinearLayout(ctx).apply { gravity = Gravity.CENTER }
-    private var page = prefs.lastPage.coerceIn(0, 2)
-    private val names = listOf("Cockpit", "Shelf", "Shortcuts")
-    private val tabNames = listOf("Glance", "Shelf", "Apps")
+    private var page = prefs.lastPage.coerceIn(0, 3)
+    private val names = listOf("Cockpit", "Shelf", "Shortcuts", "Games")
+    private val tabNames = listOf("Glance", "Shelf", "Apps", "Games")
 
     // Glance views (kept so refresh() can update without rebuilding)
     private var glance: GlanceViews? = null
@@ -62,25 +62,25 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
     }
 
     /** Called by PanelActivity when a horizontal swipe ends: -1 = swiped left (next page). */
-    fun swipe(dir: Int) { val n = page + dir; if (n in 0..2) show(n, dir) }
+    fun swipe(dir: Int) { val n = page + dir; if (n in 0..3) show(n, dir) }
 
     fun show(p: Int, dir: Int) {
-        page = p.coerceIn(0, 2)
+        page = p.coerceIn(0, 3)
         prefs.lastPage = page
         title.text = names[page]
         tabs.removeAllViews()
         tabNames.forEachIndexed { i, n ->
             tabs.addView(Ui.text(ctx, n, 12f, if (i == page) Ui.CYAN else Ui.MUTED).apply {
-                setPadding(ctx.dp(7), ctx.dp(4), ctx.dp(7), ctx.dp(4))
+                setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
                 setOnClickListener { show(i, if (i > page) 1 else -1) }
             })
         }
         dots.removeAllViews()
-        repeat(3) { i ->
+        repeat(4) { i ->
             dots.addView(View(ctx).apply { background = Ui.circle(ctx, if (i == page) Ui.CYAN else Color.parseColor("#40FFFFFF"), Color.TRANSPARENT) },
                 LinearLayout.LayoutParams(ctx.dp(6), ctx.dp(6)).apply { marginStart = ctx.dp(4); marginEnd = ctx.dp(4) })
         }
-        val v = when (page) { 0 -> glancePage(); 1 -> shelfPage(); else -> appsPage() }
+        val v = when (page) { 0 -> glancePage(); 1 -> shelfPage(); 2 -> appsPage(); else -> gamesPage() }
         content.removeAllViews()
         content.addView(v)
         if (dir != 0) {
@@ -366,6 +366,48 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
         if (list.size < Prefs.MAX_SHORTCUTS) col.addView(pillButton("+ Add a shortcut (a chat, a route, a note…)") { host.pickShortcut() })
         if (list.isNotEmpty()) col.addView(Ui.text(ctx, "Hold a shortcut to remove it.", 11f, Ui.MUTED))
         col.addView(pinsRow())
+        return FrameLayout(ctx).apply { addView(col) }
+    }
+
+    // ================================================================== Games
+
+    private fun gamesPage(): View {
+        val col = Ui.col(ctx, 8)
+        if (!Stats.hasUsageAccess(ctx)) {
+            col.addView(Ui.text(ctx, "Allow usage access so Cockpit can see when you play.", 12.5f, Ui.MUTED))
+            col.addView(pillButton("Allow usage access") { Actions.usageSettings(ctx); onClose() })
+            return FrameLayout(ctx).apply { addView(col) }
+        }
+        val today = Games.todayPlay(ctx)
+        val hist = Games.history(prefs)
+        val games = (today.keys + hist.map { it.pkg } + Games.installed(ctx)).distinct()
+            .filter { Actions.icon(ctx, it) != null }
+            .sortedWith(compareByDescending<String> { today[it] ?: 0L }.thenByDescending { p -> hist.firstOrNull { it.pkg == p }?.start ?: 0L })
+            .take(5)
+        val total = today.values.sum()
+        col.addView(Ui.row(ctx, 8).apply {
+            addView(Ui.cap(ctx, if (total > 0) "Played today · ${Stats.dur(total)}" else "No games yet today"), Ui.weighted())
+        })
+        if (games.isEmpty()) col.addView(Ui.text(ctx, "No games found. Apps that call themselves games show up here.", 12.5f, Ui.MUTED))
+        games.forEach { pkg ->
+            val last = hist.firstOrNull { it.pkg == pkg }
+            col.addView(Ui.row(ctx, 12).apply {
+                background = Ui.lens(ctx, 16)
+                setPadding(ctx.dp(11), ctx.dp(9), ctx.dp(11), ctx.dp(9))
+                addView(ImageView(ctx).apply { setImageDrawable(Actions.icon(ctx, pkg)) }, LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(36)))
+                addView(Ui.col(ctx, 2).apply {
+                    addView(Ui.text(ctx, Actions.label(ctx, pkg), 13.5f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+                    val parts = mutableListOf<String>()
+                    today[pkg]?.takeIf { it >= 60_000 }?.let { parts += "today ${Stats.dur(it)}" }
+                    last?.let { parts += "last " + Stats.dur(it.ms) + " · " + (if (it.charged) "charging" else "${it.usedPct}%") }
+                    addView(Ui.cap(ctx, parts.joinToString(" · ").ifEmpty { "not played recently" }, last?.heat?.takeIf { it != Heat.COOL }?.color ?: Ui.MUTED).apply {
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                    })
+                }, Ui.weighted())
+                setOnClickListener { onClose(); Actions.launch(ctx, pkg) }
+            })
+        }
+        col.addView(pillButton("Open Game Assistant") { onClose(); Games.openGameAssistant(ctx) })
         return FrameLayout(ctx).apply { addView(col) }
     }
 

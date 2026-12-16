@@ -27,6 +27,10 @@
             <action android:name="android.intent.action.CREATE_SHORTCUT" />
         </intent>
         <package android:name="com.anthropic.claude" />
+        <package android:name="com.oplus.games" />
+        <package android:name="com.coloros.gamespaceui" />
+        <package android:name="com.nearme.gamecenter" />
+        <package android:name="com.heytap.gamecenter" />
     </queries>
 
     <application
