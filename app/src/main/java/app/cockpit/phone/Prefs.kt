@@ -47,6 +47,17 @@ class Prefs(private val ctx: Context) {
         get() = sp.getBoolean("overlayPanel", false)
         set(v) = sp.edit().putBoolean("overlayPanel", v).apply()
 
+    /** How each app opens from the panel when "Always" was ticked; absent = ask. */
+    fun openMode(pkg: String): OpenMode? =
+        runCatching { JSONObject(sp.getString("openModes", "{}")).optString(pkg) }.getOrNull()
+            ?.let { n -> OpenMode.entries.firstOrNull { it.name == n } }
+
+    fun setOpenMode(pkg: String, mode: OpenMode?) {
+        val o = runCatching { JSONObject(sp.getString("openModes", "{}")) }.getOrDefault(JSONObject())
+        if (mode == null) o.remove(pkg) else o.put(pkg, mode.name)
+        sp.edit().putString("openModes", o.toString()).apply()
+    }
+
     fun raw(key: String, def: String): String = sp.getString(key, def) ?: def
     fun putRaw(key: String, v: String) = sp.edit().putString(key, v).apply()
 
