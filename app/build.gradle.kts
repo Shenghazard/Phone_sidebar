@@ -11,8 +11,8 @@ android {
         applicationId = "app.cockpit.phone"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.10"
+        versionCode = 11
+        versionName = "0.11"
     }
 
     signingConfigs {
@@ -29,7 +29,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("cockpit")
         }
     }
@@ -40,3 +40,8 @@ android {
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+dependencies {
+    // Lets Float/Split ask Android for a freeform window (setLaunchWindowingMode is hidden from apps). ~10 KB.
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+}

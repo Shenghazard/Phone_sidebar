@@ -404,11 +404,66 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
                         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                     })
                 }, Ui.weighted())
-                setOnClickListener { onClose(); Actions.launch(ctx, pkg) }
+                setOnClickListener { openApp(pkg) }
+                setOnLongClickListener { openApp(pkg, ask = true); true }
             })
         }
         col.addView(pillButton("Open Game Assistant") { onClose(); Games.openGameAssistant(ctx) })
         return FrameLayout(ctx).apply { addView(col) }
+    }
+
+    // ================================================================== Float / Split / Full screen
+
+    /** Tap: use the remembered mode, else ask. Hold: always ask (and the choice can be re-remembered). */
+    private fun openApp(pkg: String, ask: Boolean = false) {
+        val m = if (ask) null else prefs.openMode(pkg)
+        if (m != null) { onClose(); Actions.open(ctx, pkg, m, prefs.tabLeft); return }
+        showChooser(pkg)
+    }
+
+    private fun showChooser(pkg: String) {
+        content.findViewWithTag<View>("chooser")?.let { content.removeView(it) }
+        var always = prefs.openMode(pkg) != null
+        val scrim = FrameLayout(ctx).apply {
+            tag = "chooser"
+            setBackgroundColor(Color.parseColor("#B305060A"))
+            setOnClickListener { content.removeView(this) }
+        }
+        val card = Ui.col(ctx, 8).apply {
+            background = Ui.lens(ctx, 20, Color.parseColor("#F00A0E16"), Color.parseColor("#595EF2FF"))
+            setPadding(ctx.dp(12), ctx.dp(12), ctx.dp(12), ctx.dp(10))
+            isClickable = true // taps on the card don't fall through to the scrim
+        }
+        card.addView(Ui.row(ctx, 10).apply {
+            addView(ImageView(ctx).apply { setImageDrawable(Actions.icon(ctx, pkg)) }, LinearLayout.LayoutParams(ctx.dp(28), ctx.dp(28)))
+            addView(Ui.text(ctx, Actions.label(ctx, pkg), 14f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, Ui.weighted())
+        })
+        OpenMode.entries.forEach { mode ->
+            card.addView(Ui.row(ctx, 12).apply {
+                background = Ui.lens(ctx, 14)
+                setPadding(ctx.dp(12), ctx.dp(9), ctx.dp(12), ctx.dp(9))
+                addView(Ui.text(ctx, mode.glyph, 20f, Ui.CYAN))
+                addView(Ui.col(ctx, 2).apply {
+                    addView(Ui.text(ctx, mode.label, 13.5f))
+                    addView(Ui.text(ctx, mode.hint, 11f, Ui.MUTED))
+                }, Ui.weighted())
+                setOnClickListener {
+                    prefs.setOpenMode(pkg, if (always) mode else null)
+                    onClose()
+                    Actions.open(ctx, pkg, mode, prefs.tabLeft)
+                }
+            })
+        }
+        val tick = Ui.cap(ctx, "")
+        fun paintTick() { tick.text = (if (always) "☑ " else "☐ ") + "ALWAYS DO THIS · HOLD THE APP TO CHANGE" }
+        paintTick()
+        tick.setPadding(ctx.dp(4), ctx.dp(4), ctx.dp(4), ctx.dp(2))
+        tick.setOnClickListener { always = !always; paintTick() }
+        card.addView(tick)
+        scrim.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { marginStart = ctx.dp(6); marginEnd = ctx.dp(6) })
+        content.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        card.scaleX = 0.92f; card.scaleY = 0.92f; card.alpha = 0f
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(180).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
 
     private fun pinsRow(): View = LinearLayout(ctx).apply {
@@ -420,7 +475,8 @@ class PanelUi(private val host: PanelHost, private val prefs: Prefs) {
             addView(ImageView(ctx).apply {
                 setImageDrawable(Actions.icon(ctx, pkg))
                 contentDescription = Actions.label(ctx, pkg)
-                setOnClickListener { onClose(); Actions.launch(ctx, pkg) }
+                setOnClickListener { openApp(pkg) }
+                setOnLongClickListener { openApp(pkg, ask = true); true }
             }, LinearLayout.LayoutParams(size, size).apply { marginEnd = ctx.dp(10) })
         }
         if (prefs.pins.isEmpty()) addView(Ui.text(ctx, "Pin apps in the Cockpit app", 11.5f, Ui.MUTED).apply {
