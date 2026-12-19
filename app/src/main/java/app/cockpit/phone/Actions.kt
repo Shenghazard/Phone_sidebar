@@ -4,12 +4,22 @@ import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.Settings
+import android.view.Display
 import android.widget.Toast
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /** Everything the panel can do. Each action is a plain Android intent or API; nothing runs in the background. */
+enum class OpenMode(val label: String, val hint: String, val glyph: String) {
+    FLOAT("Float", "small window over this app", "▣"),
+    SPLIT("Split", "half screen beside this app", "◧"),
+    FULL("Full screen", "like before", "▢"),
+}
+
 object Actions {
 
     private const val CLAUDE_PKG = "com.anthropic.claude"
@@ -21,11 +31,47 @@ object Actions {
 
     fun icon(ctx: Context, pkg: String): Drawable? = runCatching { ctx.packageManager.getApplicationIcon(pkg) }.getOrNull()
 
-    fun launch(ctx: Context, pkg: String, adjacent: Boolean = false): Boolean {
+    fun launch(ctx: Context, pkg: String): Boolean {
         val i = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (adjacent) i.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         return runCatching { ctx.startActivity(i); true }.getOrDefault(false)
+    }
+
+    /**
+     * Opens [pkg] as a floating window, half-screen beside the current app, or full screen.
+     * Float and Split ask Android for a freeform window with set bounds. That call is hidden from apps, so it goes
+     * through HiddenApiBypass. ColorOS may ignore it; then the app simply opens full screen.
+     */
+    fun open(ctx: Context, pkg: String, mode: OpenMode, tabLeft: Boolean): Boolean {
+        if (mode == OpenMode.FULL) return launch(ctx, pkg)
+        val i = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opts = ActivityOptions.makeBasic().setLaunchBounds(bounds(ctx, mode, tabLeft))
+        runCatching { HiddenApiBypass.invoke(ActivityOptions::class.java, opts, "setLaunchWindowingMode", WINDOWING_MODE_FREEFORM) }
+            .onFailure { Crash.note(ctx, "Freeform mode refused: $it") }
+        return runCatching { ctx.startActivity(i, opts.toBundle()); true }
+            .recoverCatching { e -> Crash.note(ctx, "${mode.label} launch refused: $e"); ctx.startActivity(i); true }
+            .getOrDefault(false)
+    }
+
+    private const val WINDOWING_MODE_FREEFORM = 5
+
+    /** Float: a phone-sized window away from the tab. Split: the half of the screen on the tab's side. */
+    private fun bounds(ctx: Context, mode: OpenMode, tabLeft: Boolean): Rect {
+        val d = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val m = android.util.DisplayMetrics().also { @Suppress("DEPRECATION") d.getRealMetrics(it) }
+        val w = m.widthPixels; val h = m.heightPixels
+        val top = (32 * m.density).toInt()
+        return if (mode == OpenMode.SPLIT) {
+            if (tabLeft) Rect(0, top, w / 2, h) else Rect(w / 2, top, w, h)
+        } else {
+            val unfolded = w > h * 0.75f
+            val fw = (w * if (unfolded) 0.46f else 0.78f).toInt()
+            val fh = (h * if (unfolded) 0.62f else 0.5f).toInt()
+            val gap = (24 * m.density).toInt()
+            val left = if (tabLeft) w - fw - gap else gap
+            Rect(left, h / 6, left + fw, h / 6 + fh)
+        }
     }
 
     fun askClaude(ctx: Context, text: String? = null) {
